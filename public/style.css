@@ -3507,6 +3507,7 @@ input::placeholder, textarea::placeholder { color: var(--text-4); }
   position: fixed; pointer-events: none; z-index: 9999;
   opacity: .88; border-radius: 4px;
   box-shadow: 0 8px 24px rgba(0,0,0,.3);
+  width: fit-content; max-width: 320px;
 }
 
 /* 드롭 하이라이트 */
