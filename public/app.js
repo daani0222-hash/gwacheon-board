@@ -184,6 +184,7 @@ function startApp() {
   setupInfiniteScroll();
   setupDropZone();
   setupKeyboardShortcuts();
+  requestNotifPermission();
 }
 
 // =============================================
@@ -1559,6 +1560,9 @@ function switchView(viewName) {
   if (view) view.classList.add('active');
   const navItem = document.querySelector(`[data-view="${viewName}"]`);
   if (navItem) navItem.classList.add('active');
+  // 홈/탐색에서만 검색창 표시
+  const searchWrap = document.querySelector('.search-wrap');
+  if (searchWrap) searchWrap.style.visibility = (viewName === 'home' || viewName === 'explore') ? 'visible' : 'hidden';
   if (viewName === 'chat') {
     dom.chatBadge.textContent = '0';
     dom.chatBadge.classList.add('hidden');
@@ -3141,6 +3145,38 @@ const CHESS_PIECES = {
 // =============================================
 // 채팅 알림 팝업
 // =============================================
+function playNotifSound(isDM) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.frequency.value = isDM ? 880 : 660;
+    osc.type = 'sine';
+    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.4);
+    if (isDM) {
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.connect(gain2); gain2.connect(ctx.destination);
+      osc2.frequency.value = 1100; osc2.type = 'sine';
+      gain2.gain.setValueAtTime(0.25, ctx.currentTime + 0.15);
+      gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
+      osc2.start(ctx.currentTime + 0.15);
+      osc2.stop(ctx.currentTime + 0.55);
+    }
+  } catch(e) {}
+}
+
+function requestNotifPermission() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+}
+
 function showChatNotif(nickname, content, type) {
   if (state.currentView === 'chat') return;
 
@@ -3150,14 +3186,27 @@ function showChatNotif(nickname, content, type) {
   if (window._chatNotifLast[nickname] && now - window._chatNotifLast[nickname] < 600) return;
   window._chatNotifLast[nickname] = now;
 
+  const isDM = type === 'dm';
+
+  // 알림음
+  playNotifSound(isDM);
+
+  // 브라우저 알림 (다른 탭/창에 있을 때)
+  if (isDM && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    const preview = content ? String(content).slice(0, 60) : '(미디어)';
+    const notif = new Notification(`💬 ${nickname}`, { body: preview, icon: '/favicon.ico', tag: 'dm-' + nickname });
+    notif.onclick = () => { window.focus(); switchView('chat'); notif.close(); };
+    setTimeout(() => notif.close(), 5000);
+  }
+
   const bar = document.getElementById('chatNotifBar');
   if (!bar) return;
 
-  const icon = type === 'dm' ? '💬' : type === 'group' ? '👥' : '🌏';
+  const icon = isDM ? '💬' : type === 'group' ? '👥' : '🌏';
   const preview = content ? String(content).slice(0, 40) + (content.length > 40 ? '…' : '') : '(미디어)';
 
   const item = document.createElement('div');
-  item.className = 'chat-notif-item';
+  item.className = 'chat-notif-item' + (isDM ? ' cni-dm' : '');
   item.innerHTML =
     `<span class="cni-icon">${icon}</span>` +
     `<span class="cni-nick">${nickname}</span>` +

@@ -66,7 +66,9 @@ async function syncFromDB() {
   rankingsData = await dbGet('rankings',   rankingsData);
   members      = await dbGet('members',    members);
   blockGames   = await dbGet('blockGames', blockGames);
-  accounts     = await dbGet('accounts',   accounts);
+  accounts       = await dbGet('accounts',       accounts);
+  const gmArr    = await dbGet('globalMessages', []);
+  if (gmArr.length) globalMessages = gmArr;
   const sessObj = await dbGet('sessions',  {});
   for (const [token, data] of Object.entries(sessObj)) {
     if (data.exp > Date.now()) sessions.set(token, data);
@@ -204,7 +206,7 @@ function safeUser(user) {
 
 // 인메모리
 let onlineUsers    = {};
-let globalMessages = [];
+let globalMessages = loadJSON('global-messages.json', []);
 let directMessages = {};
 let groupRooms     = {};
 let gameRooms      = {}; // { roomId: { id, gameType, players, createdAt } }
@@ -1058,6 +1060,8 @@ io.on('connection', (socket) => {
     };
     globalMessages.push(msg);
     if (globalMessages.length > 200) globalMessages.shift();
+    saveJSON('global-messages.json', globalMessages);
+    if (useDB) dbSet('globalMessages', globalMessages).catch(() => {});
     io.emit('globalMessage', msg);
   });
 
