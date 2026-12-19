@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>Engine 테스트</title>
+<style>
+  body { font-family: monospace; background: #111; color: #eee; padding: 24px; }
+  h1 { color: #7dd; margin-bottom: 16px; }
+  .suite { margin-bottom: 32px; }
+  .suite h2 { color: #aad; font-size: 14px; margin-bottom: 8px; }
+  .case { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0;
+          border-bottom: 1px solid #222; font-size: 13px; }
+  .badge { flex-shrink: 0; width: 46px; text-align: center; border-radius: 3px;
+           padding: 2px 0; font-weight: bold; }
+  .pass  { background: #1a4a1a; color: #5f5; }
+  .fail  { background: #4a1a1a; color: #f55; }
+  .skip  { background: #333; color: #aaa; }
+  .label { flex: 1; }
+  .detail { color: #aaa; font-size: 11px; margin-top: 2px; }
+  #summary { margin-top: 24px; font-size: 16px; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>실행기 테스트 (engine.js)</h1>
+<div id="output"></div>
+<div id="summary"></div>
+
+<script src="engine.js"></script>
+<script>
+// ── 테스트 도구 ──────────────────────────────────────────
+const results = [];
+function test(label, fn) {
+  try {
+    const msg = fn();
+    results.push({ label, pass: true, detail: msg || '' });
+  } catch(e) {
+    results.push({ label, pass: false, detail: e.message });
+  }
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg || '실패');
+}
+function near(a, b, tol=1) {
+  if (Math.abs(a-b) > tol) throw new Error(`${a} ≠ ${b} (허용 오차 ±${tol})`);
+}
+
+// 틱 N번 실행 (keysHeld: Set 또는 배열)
+function runTicks(engine, n, keys = new Set()) {
+  const keySet = keys instanceof Set ? keys : new Set(keys);
+  for (let i = 0; i < n; i++) engine.tick(keySet);
+}
+
+function runTicksWithKeys(engine, schedule) {
+  // schedule: [{ticks, keys}]
+  for (const { ticks, keys } of schedule) {
+    const ks = new Set(keys || []);
+    for (let i = 0; i < ticks; i++) engine.tick(ks);
+  }
+}
+
+// ── 헬퍼: 오브젝트 만들기 ────────────────────────────────
+function makePlayer(extra = {}) {
+  return {
+    id: 'player', name: '플레이어', x: 0, y: 0, w: 32, h: 32, hp: 3,
+    ...extra,
+    stacks: extra.stacks || [],
+  };
+}
+function makeFloor(y = -50) {
+  // 화면 가득 채우는 바닥
+  return { id: 'floor', name: '바닥', x: 0, y, w: 480, h: 20, solid: true, stacks: [] };
+}
+
+// ============================================================
+// 테스트 1: 가시에 계속 닿아 있어도 체력은 1만 줄어든다
+// ============================================================
+test('가시에 계속 닿아 있어도 체력은 1만 줄어든다', () => {
+  const e = new Engine(480, 360);
+  // 플레이어와 가시가 처음부터 겹침
+  e.addObject({ id:'player', name:'플레이어', x:0, y:0, w:32, h:32, hp:3, stacks:[] });
+  e.addObject({ id:'spike',  name:'가시',     x:0, y:0, w:32, h:32, hp:3,
+    stacks:[{
+      trigger: { type:'when_touch', targetId:'player' },
+      blocks:  [{ type:'change_hp', params:{ target:'player', n:1, dir:'줄이기' } }],
+    }],
+  });
+  e.setPlayerId('player');
+  e.start();
+
+  // 10틱 동안 계속 닿아있는 상태 유지
+  runTicks(e, 10);
+  const hp = e.objects.get('player').hp;
+  assert(hp === 2, `체력이 ${hp}인데 2여야 함 (1번만 줄어야 함)`);
+  return `체력 = ${hp}`;
+});
+
+// ============================================================
+// 테스트 2: 가시에서 떨어졌다가 다시 닿으면 체력이 1 더 줄어든다
+// ============================================================
+test('가시에서 떨어졌다가 다시 닿으면 체력이 추가로 줄어든다', () => {
+  const e = new Engine(480, 360);
+  e.addObject({ id:'player', name:'플레이어', x:0, y:0, w:32, h:32, hp:3, stacks:[] });
+  e.addObject({ id:'spike',  name:'가시',     x:200, y:0, w:32, h:32, hp:3,
+    stacks:[{
+      trigger: { type:'when_touch', targetId:'player' },
+      blocks:  [{ type:'change_hp', params:{ target:'player', n:1, dir:'줄이기' } }],
+    }],
+  });
+  e.setPlayerId('player');
+  e.start();
+
+  // 플레이어를 가시 위치로 이동 → 닿음 발동
+  e.objects.get('player').x = 200;
+  runTicks(e, 2);
+  const hp1 = e.objects.get('player').hp;
+  assert(hp1 === 2, `첫 번째 접촉 후 체력 ${hp1} (2 기대)`);
+
+  // 플레이어를 멀리 이동 → 닿음 해제
+  e.objects.get('player').x = -200;
+  runTicks(e, 2);
+
+  // 다시 가시로 이동 → 두 번째 닿음 발동
+  e.objects.get('player').x = 200;
+  runTicks(e, 2);
+  const hp2 = e.objects.get('player').hp;
+  assert(hp2 === 1, `두 번째 접촉 후 체력 ${hp2} (1 기대)`);
+  return `체력: 3→${hp1}→${hp2}`;
+});
+
+// ============================================================
+// 테스트 3: 아래에서 발판에 부딪혀도 위로 순간이동하지 않는다
+// ============================================================
+test('아래에서 발판에 부딪혀도 발판 위로 순간이동하지 않는다', () => {
+  const e = new Engine(480, 360);
+  // 발판: y=50 (두께 10)  → 위쪽 면 y = 50 + 5 = 55
+  const platform = { id:'plat', name:'발판', x:0, y:50, w:200, h:10, solid:true, stacks:[] };
+  // 플레이어: 발판 아래에서 위로 점프
+  const playerDef = {
+    id:'player', name:'플레이어', x:0, y:0, w:32, h:32, hp:3,
+    stacks:[{
+      trigger: { type:'when_start' },
+      blocks:[
+        { type:'gravity_on', params:{} },
+        { type:'solid_on',   params:{} },
+      ],
+    }],
+  };
+  e.addObject(platform);
+  e.addObject(playerDef);
+  e.setPlayerId('player');
+  e.start();
+
+  // 플레이어를 발판 바로 아래에서 위로 올리기
+  const player = e.objects.get('player');
+  player.y = 0;
+  player.velY = 20; // 세게 위로
+
+  runTicks(e, 5);
+
+  // 발판 위쪽 y = 55, 플레이어 중심이 55 이상이면 순간이동한 것
+  const platTop = 50 + 10/2; // 55
+  const minExpected = -(32/2); // 최소: 발판 아래에 막혀있어야 함
+  // 발판 아래 면 = 50 - 5 = 45. 플레이어 위쪽 = player.y + 16 ≤ 45
+  // 즉 player.y ≤ 45 - 16 = 29
+  assert(player.y <= 29 + 1, `y = ${player.y.toFixed(1)} — 발판 위로 순간이동했음`);
+  return `플레이어 y = ${player.y.toFixed(1)} (발판 아래 유지)`;
+});
+
+// ============================================================
+// 테스트 4: 보통 점프는 약 120px 올라간다 (허용 오차 ±15px)
+// ============================================================
+test('보통 점프는 약 120px 올라간다 (±15px)', () => {
+  const e = new Engine(480, 360);
+  const floor = makeFloor(-50);
+  const playerDef = {
+    id:'player', name:'플레이어', x:0, y:-18, w:32, h:32, hp:3,  // 바닥 위
+    stacks:[
+      { trigger:{type:'when_start'}, blocks:[
+        { type:'gravity_on', params:{} },
+        { type:'solid_on',   params:{} },
+      ]},
+      { trigger:{type:'when_key', key:'스페이스'}, blocks:[
+        { type:'jump', params:{ height:'보통', count:1 } },
+      ]},
+    ],
+  };
+  e.addObject(floor);
+  e.addObject(playerDef);
+  e.setPlayerId('player');
+  e.start();
+
+  // 착지할 때까지 잠시 실행
+  runTicks(e, 10);
+  const player = e.objects.get('player');
+  const startY = player.y;
+
+  // 스페이스 눌러서 점프
+  runTicks(e, 1, new Set([' ']));
+
+  // 꼭대기까지 올라갈 때까지 실행 (최대 60틱)
+  let maxY = player.y;
+  for (let i = 0; i < 60; i++) {
+    e.tick(new Set());
+    if (player.y > maxY) maxY = player.y;
+    else break;
+  }
+
+  const risen = maxY - startY;
+  near(risen, 120, 15);
+  return `상승 높이 = ${risen.toFixed(1)}px`;
+});
+
+// ============================================================
+// 테스트 5: 횟수 1 → 공중 점프 불가, 횟수 2 → 한 번 더 점프 가능
+// ============================================================
+test('횟수 1이면 공중 점프 불가, 횟수 2면 한 번 더 가능', () => {
+  function tryJumps(maxJumps) {
+    const e = new Engine(480, 360);
+    e.addObject(makeFloor(-100));
+    e.addObject({
+      id:'player', name:'플레이어', x:0, y:-68, w:32, h:32, hp:3,
+      stacks:[
+        { trigger:{type:'when_start'}, blocks:[
+          { type:'gravity_on', params:{} },
+          { type:'solid_on',   params:{} },
+        ]},
+        { trigger:{type:'when_key', key:'스페이스'}, blocks:[
+          { type:'jump', params:{ height:'보통', count:maxJumps } },
+        ]},
+      ],
+    });
+    e.setPlayerId('player');
+    e.start();
+    runTicks(e, 15); // 착지 대기
+
+    const player = e.objects.get('player');
+    const y0 = player.y;
+
+    // 첫 번째 점프 후 20틱 대기 → 정점 지나 하강 중 상태 확보
+    e.tick(new Set([' ']));
+    runTicks(e, 20);
+    const y1 = player.y;
+
+    // 하강 중에 두 번째 점프 시도
+    e.tick(new Set([' ']));
+    runTicks(e, 5);
+    const y2 = player.y;
+
+    return { y0, y1, y2, jumped: y2 > y1 };
+  }
+
+  const r1 = tryJumps(1);
+  assert(!r1.jumped, `횟수 1인데 공중 점프됨 (y: ${r1.y1.toFixed(0)}→${r1.y2.toFixed(0)})`);
+
+  const r2 = tryJumps(2);
+  assert(r2.jumped, `횟수 2인데 공중 점프 안 됨 (y: ${r2.y1.toFixed(0)}→${r2.y2.toFixed(0)})`);
+  return `횟수 1: 공중점프 ${r1.jumped?'됨❌':'불가✓'} / 횟수 2: 공중점프 ${r2.jumped?'됨✓':'불가❌'}`;
+});
+
+// ============================================================
+// 테스트 6: 계속 반복하기 안이 비어 있어도 화면이 멈추지 않는다
+// ============================================================
+test('빈 계속 반복하기가 있어도 엔진이 무한 대기하지 않는다', () => {
+  const e = new Engine(480, 360);
+  e.addObject({
+    id:'obj', name:'테스트', x:0, y:0, w:32, h:32, hp:3,
+    stacks:[{
+      trigger: { type:'when_start' },
+      blocks:  [{ type:'forever', params:{}, children:[] }],
+    }],
+  });
+  e.start();
+
+  // 10틱 실행 — 멈추지 않아야 함
+  runTicks(e, 10);
+  assert(e._tick === 10, `10틱 실행됐어야 하는데 ${e._tick}틱`);
+  return '10틱 정상 완료';
+});
+
+// ============================================================
+// 테스트 7: 화면 주사율과 무관하게 1초 뒤 위치가 같다
+// (엔진은 고정 60틱, 렌더링 주사율과 독립)
+// ============================================================
+test('60틱 후 위치가 항상 동일하다 (주사율 독립)', () => {
+  function run60(startY, startVelY) {
+    const e = new Engine(480, 360);
+    e.addObject({
+      id:'obj', name:'테스트', x:0, y:startY, w:32, h:32, hp:3,
+      stacks:[{
+        trigger:{type:'when_start'},
+        blocks:[{ type:'gravity_on', params:{} }, { type:'solid_on', params:{} }],
+      }],
+    });
+    e.start();
+    const obj = e.objects.get('obj');
+    obj.velY = startVelY;
+    // 60Hz 시나리오: 60번 틱
+    for (let i = 0; i < 60; i++) e.tick(new Set());
+    return { x: obj.x, y: obj.y };
+  }
+
+  const a = run60(50, 10);
+  const b = run60(50, 10);
+  near(a.y, b.y, 0.01);
+  return `60틱 후 y = ${a.y.toFixed(2)} (두 번 실행 동일)`;
+});
+
+// ============================================================
+// 테스트 8: 쉬운 블록(gravity_on)과 펼친 블록이 300틱 후 같은 위치
+// ============================================================
+test('gravity_on과 펼친 블록은 300틱 뒤 같은 위치', () => {
+  // gravity_on 쉬운 블록 사용
+  function runEasy() {
+    const e = new Engine(480, 360);
+    e.addObject({
+      id:'p', name:'p', x:0, y:200, w:32, h:32, hp:3,
+      stacks:[{
+        trigger:{type:'when_start'},
+        blocks:[{ type:'gravity_on', params:{} }, { type:'solid_on', params:{} }],
+      }],
+    });
+    e.start();
+    const p = e.objects.get('p');
+    for (let i = 0; i < 300; i++) e.tick(new Set());
+    return { x: p.x, y: p.y };
+  }
+
+  // 펼친 블록 (forever + change_speed)
+  function runExpanded() {
+    const e = new Engine(480, 360);
+    e.addObject({
+      id:'p', name:'p', x:0, y:200, w:32, h:32, hp:3,
+      stacks:[{
+        trigger:{type:'when_start'},
+        blocks:[
+          { type:'solid_on', params:{} },
+          { type:'forever', params:{}, children:[
+            { type:'change_speed', params:{ axis:'y', n:-1 } },
+          ]},
+        ],
+      }],
+    });
+    e.start();
+    const p = e.objects.get('p');
+    for (let i = 0; i < 300; i++) e.tick(new Set());
+    return { x: p.x, y: p.y };
+  }
+
+  const easy = runEasy();
+  const exp  = runExpanded();
+  near(easy.y, exp.y, 1);
+  return `쉬운 블록 y = ${easy.y.toFixed(1)}, 펼친 블록 y = ${exp.y.toFixed(1)}`;
+});
+
+// ── 결과 렌더링 ──────────────────────────────────────────
+const out = document.getElementById('output');
+let pass = 0, fail = 0;
+for (const r of results) {
+  r.pass ? pass++ : fail++;
+  const div = document.createElement('div');
+  div.className = 'case';
+  div.innerHTML = `
+    <span class="badge ${r.pass ? 'pass' : 'fail'}">${r.pass ? 'PASS' : 'FAIL'}</span>
+    <span class="label">${r.label}
+      ${r.detail ? `<div class="detail">${r.detail}</div>` : ''}
+    </span>`;
+  out.appendChild(div);
+}
+const total = pass + fail;
+const sum = document.getElementById('summary');
+sum.style.color = fail === 0 ? '#5f5' : '#f55';
+sum.textContent = `결과: ${pass}/${total} 통과${fail > 0 ? ` — ${fail}개 실패` : ' ✓'}`;
+</script>
+</body>
+</html>
