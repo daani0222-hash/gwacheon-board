@@ -1,5 +1,5 @@
 /**
- * app.js - 과천중 비밀게시판 클라이언트 v2.12
+ * app.js - 과천중 게시판 클라이언트 v2.12
  */
 console.log('%c과천중 게임존 v2.12 로드됨 ✅', 'color:#6366f1;font-weight:bold;font-size:14px');
 

@@ -1,5 +1,5 @@
 /**
- * server.js - 과천중 비밀게시판
+ * server.js - 과천중 게시판
  * 랭킹·명예의전당·관리자·다중좋아요 완전판
  */
 
@@ -1305,7 +1305,7 @@ const PORT = process.env.PORT || 3000;
 initMongo().finally(() => {
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`\n ====================================`);
-    console.log(`  과천중 비밀게시판 서버 시작!`);
+    console.log(`  과천중 게시판 서버 시작!`);
     console.log(`  http://localhost:${PORT}`);
     console.log(` ====================================\n`);
     console.log(`[데이터] 게시글 ${posts.length}개 / 랭킹: ${rankingsData.lastWeek || '미계산'}`);
