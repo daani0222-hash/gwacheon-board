@@ -180,7 +180,7 @@ function startApp() {
 
   updateProfileUI();
   connectSocket();
-  loadPosts();
+  resetAndLoadPosts();
   setupInfiniteScroll();
   setupDropZone();
   setupKeyboardShortcuts();
@@ -196,6 +196,7 @@ async function initAuth() {
       const res = await fetch('/api/auth/me', { headers: getAuthHeaders() });
       if (res.ok) {
         const data = await res.json();
+        if (data.error) throw new Error(data.error);
         applyAccountUser(data.user);
         startApp();
         return;
@@ -500,6 +501,8 @@ function isGoldenAuthor(authorId) {
 // =============================================
 // Socket.io 이벤트
 // =============================================
+let _socketHandlersRegistered = false;
+
 function connectSocket() {
   socket.emit('userJoin', {
     nickname: USER.nickname,
@@ -508,6 +511,9 @@ function connectSocket() {
     avatarUrl: USER.avatarUrl,
     bio: USER.bio,
   });
+
+  if (_socketHandlersRegistered) return;
+  _socketHandlersRegistered = true;
 
   socket.on('nicknameTaken', ({ nickname }) => {
     showToast(`닉네임 "${escHtml(nickname)}"이(가) 이미 사용 중입니다. 닉네임을 변경해 주세요.`, 'error');
@@ -1137,13 +1143,15 @@ function setupDropZone() {
 // =============================================
 // 무한 스크롤
 // =============================================
+let _scrollObserver = null;
 function setupInfiniteScroll() {
-  const observer = new IntersectionObserver((entries) => {
+  if (_scrollObserver) _scrollObserver.disconnect();
+  _scrollObserver = new IntersectionObserver((entries) => {
     if (entries[0].isIntersecting && state.hasMorePosts && !state.isLoadingPosts) {
       loadPosts(true);
     }
   }, { threshold: 0.1 });
-  observer.observe(dom.loadMoreTrigger);
+  _scrollObserver.observe(dom.loadMoreTrigger);
 }
 
 // =============================================

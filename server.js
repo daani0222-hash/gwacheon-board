@@ -1018,6 +1018,8 @@ io.on('connection', (socket) => {
   // 사용자 입장
   socket.on('userJoin', (userData) => {
     const nickname = userData.nickname || '익명';
+    // 같은 소켓이 재조인하는 경우(로그아웃→재로그인) 기존 항목 먼저 제거 후 충돌 체크
+    delete onlineUsers[socket.id];
     const taken = Object.values(onlineUsers).some(u => u.nickname === nickname);
     if (taken) { socket.emit('nicknameTaken', { nickname }); return; }
 
