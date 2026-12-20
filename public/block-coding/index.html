@@ -58,6 +58,7 @@
     #btn-save    { background: var(--bg3); color: var(--green); border: 1px solid var(--green); }
     #btn-load    { background: var(--bg3); color: var(--text2); border: 1px solid var(--border); }
     #btn-reset   { background: var(--bg3); color: var(--text2); border: 1px solid var(--border); font-size: 12px; }
+    #btn-share   { background: var(--bg3); color: var(--accent); border: 1px solid var(--accent); font-size: 12px; }
 
     /* ── 메인 2단 레이아웃 ──────────────────────────── */
     .main {
@@ -326,6 +327,7 @@
     <button id="btn-save">💾 저장</button>
     <button id="btn-load">📂 불러오기</button>
     <button id="btn-reset">↺ 초기화</button>
+    <button id="btn-share">🔗 공유</button>
     <span id="save-status">✓ 저장됨</span>
   </div>
   <div class="top-sep"></div>
@@ -372,10 +374,22 @@
 <script src="stage.js"></script>
 <script src="editor.js"></script>
 <script>
-(function () {
+(async function () {
   const LS_KEY = 'block-coding-project';
 
-  // ── 초기 프로젝트 결정 ────────────────────────────
+  // ── 공유 URL에서 프로젝트 로드 ────────────────────
+  async function fetchSharedProject() {
+    const id = new URLSearchParams(location.search).get('id');
+    if (!id) return null;
+    try {
+      const r = await fetch('/api/block-projects/' + id);
+      if (!r.ok) return null;
+      const data = await r.json();
+      return data.project || null;
+    } catch (_) { return null; }
+  }
+
+  // ── 로컬 저장 프로젝트 ────────────────────────────
   function loadInitialProject() {
     try {
       const raw = localStorage.getItem(LS_KEY);
@@ -383,8 +397,10 @@
     } catch (_) {}
     return null;
   }
-  const saved = loadInitialProject();
-  const initProject = saved || EXAMPLE_PROJECT;
+
+  const sharedProj  = await fetchSharedProject();
+  const saved       = sharedProj ? null : loadInitialProject();
+  const initProject = sharedProj || saved || EXAMPLE_PROJECT;
 
   // ── Stage 초기화 ──────────────────────────────────
   const canvas = document.getElementById('game-canvas');
@@ -436,7 +452,8 @@
   });
 
   // 복원 알림
-  if (saved) showSaveStatus('✓ 이전 작업 복원됨');
+  if (sharedProj)     showSaveStatus('✓ 공유 프로젝트 로드됨');
+  else if (saved)     showSaveStatus('✓ 이전 작업 복원됨');
 
   // ── 저장 버튼 (JSON 다운로드) ─────────────────────
   document.getElementById('btn-save').addEventListener('click', () => {
@@ -480,6 +497,30 @@
     };
     reader.readAsText(file);
     e.target.value = '';
+  });
+
+  // ── 공유 버튼 ─────────────────────────────────────
+  document.getElementById('btn-share').addEventListener('click', async () => {
+    const proj = editor.getProject();
+    proj.name = projNameEl.value || proj.name || '블록 코딩 프로젝트';
+    try {
+      const r = await fetch('/api/block-projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project: proj }),
+      });
+      const data = await r.json();
+      if (!data.success) throw new Error(data.error || '오류');
+      const shareUrl = location.origin + '/block-coding/?id=' + data.id;
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showSaveStatus('✓ 공유 URL 복사됨');
+      } catch (_) {
+        prompt('공유 URL을 복사하세요:', shareUrl);
+      }
+    } catch (err) {
+      showSaveStatus('⚠ 공유 실패');
+    }
   });
 
   // ── 초기화 버튼 ───────────────────────────────────

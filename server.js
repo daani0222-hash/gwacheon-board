@@ -65,7 +65,8 @@ async function syncFromDB() {
   likes        = await dbGet('likes',      likes);
   rankingsData = await dbGet('rankings',   rankingsData);
   members      = await dbGet('members',    members);
-  blockGames   = await dbGet('blockGames', blockGames);
+  blockGames    = await dbGet('blockGames',    blockGames);
+  blockProjects = await dbGet('blockProjects', blockProjects);
   accounts       = await dbGet('accounts',       accounts);
   const gmArr    = await dbGet('globalMessages', []);
   if (gmArr.length) globalMessages = gmArr;
@@ -129,6 +130,10 @@ const saveMembers = () => { saveJSON('members.json', members); if (useDB) dbSet(
 // 블록 게임 (유저 제작)
 let blockGames = loadJSON('block-games.json', []);
 const saveBlockGames = () => { saveJSON('block-games.json', blockGames); if (useDB) dbSet('blockGames', blockGames); };
+
+// 블록 코딩 공유 프로젝트 (즉시 공개, 승인 불필요)
+let blockProjects = loadJSON('block-projects.json', {});
+const saveBlockProjects = () => { saveJSON('block-projects.json', blockProjects); if (useDB) dbSet('blockProjects', blockProjects); };
 
 // 회원 계정 (영구 저장)
 let accounts = loadJSON('accounts.json', []); // [{ id, username, passwordHash, salt, nickname, color, bio, avatarUrl, createdAt }]
@@ -977,6 +982,25 @@ app.get('/api/admin/users', (req, res) => {
   res.json(Object.values(onlineUsers).map(u => ({
     socketId: u.socketId, nickname: u.nickname, userId: u.userId, joinedAt: u.joinedAt
   })));
+});
+
+// =============================================
+// API - 블록 코딩 공유 프로젝트
+// =============================================
+app.post('/api/block-projects', (req, res) => {
+  const { project } = req.body;
+  if (!project || typeof project !== 'object')
+    return res.status(400).json({ error: '프로젝트 없음' });
+  const id = crypto.randomBytes(4).toString('hex');
+  blockProjects[id] = { id, project, createdAt: new Date().toISOString() };
+  saveBlockProjects();
+  res.json({ success: true, id });
+});
+
+app.get('/api/block-projects/:id', (req, res) => {
+  const p = blockProjects[req.params.id];
+  if (!p) return res.status(404).json({ error: '프로젝트 없음' });
+  res.json(p);
 });
 
 // =============================================
