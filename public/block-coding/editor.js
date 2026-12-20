@@ -32,6 +32,7 @@ const ALL_BLOCK_DEFS = Object.values(BLOCK_DEFS_BY_CAT).flat();
 const KEY_OPTS    = ['스페이스', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'z', 'x', 'a', 'd', 'w', 's'];
 const HEIGHT_OPTS = ['낮은', '보통', '높은'];
 const DIR_OPTS    = ['늘리기', '줄이기'];
+const SHAPE_OPTS  = ['rect', 'circle', 'character', 'spike', 'flag'];
 
 function blockColor(type) {
   const d = ALL_BLOCK_DEFS.find(b => b.type === type);
@@ -84,6 +85,7 @@ class Editor {
     this._container.innerHTML = '';
 
     this._container.appendChild(this._buildObjList());
+    this._container.appendChild(this._buildProps());
     this._container.appendChild(this._buildScripts());
     this._container.appendChild(this._buildPalette());
   }
@@ -92,12 +94,21 @@ class Editor {
 
   _buildObjList() {
     const wrap = el('div', 'obj-list');
-    wrap.innerHTML = '<div class="panel-title">오브젝트</div>';
+    const header = el('div', 'obj-list-header');
+    const title = el('span', 'panel-title');
+    title.textContent = '오브젝트';
+    header.appendChild(title);
+
+    const addBtn = el('button', 'btn-add-obj');
+    addBtn.textContent = '＋';
+    addBtn.title = '새 오브젝트 추가';
+    addBtn.addEventListener('click', () => this._addObject());
+    header.appendChild(addBtn);
+    wrap.appendChild(header);
 
     const list = el('div', 'obj-items');
     for (const obj of this._project.objects) {
       const btn = el('button', 'obj-item' + (obj.id === this._selObjId ? ' selected' : ''));
-      // shape preview
       const preview = el('span', 'obj-preview');
       preview.style.background = obj.color || '#888';
       preview.style.borderRadius = obj.shape === 'circle' ? '50%' : '4px';
@@ -117,6 +128,112 @@ class Editor {
     }
     wrap.appendChild(list);
     return wrap;
+  }
+
+  _addObject() {
+    const id = 'obj_' + Date.now();
+    this._project.objects.push({
+      id, name: '새 오브젝트',
+      shape: 'rect', color: '#8888ff',
+      x: 0, y: 0, w: 40, h: 40,
+      solid: false, hp: 3, stacks: [],
+    });
+    this._selObjId   = id;
+    this._selStackIdx = null;
+    this._render();
+    this._emit();
+  }
+
+  // ── 속성 패널 ──────────────────────────────────────────────────────
+
+  _buildProps() {
+    const wrap = el('div', 'props-panel');
+    const obj  = this._selObj();
+    if (!obj) {
+      wrap.classList.add('props-empty');
+      return wrap;
+    }
+
+    const grid = el('div', 'props-grid');
+
+    // 이름
+    grid.appendChild(propLabel('이름'));
+    const nameInp = propInput('text', obj.name || '', (v) => {
+      obj.name = v; this._refreshObjList(); this._emit();
+    });
+    nameInp.className = 'prop-name-input';
+    grid.appendChild(nameInp);
+
+    // 모양
+    grid.appendChild(propLabel('모양'));
+    const shapeSel = makeSelect(SHAPE_OPTS, obj.shape || 'rect', (v) => {
+      obj.shape = v; this._refreshObjList(); this._refreshProps(); this._emit();
+    });
+    shapeSel.className += ' prop-select';
+    grid.appendChild(shapeSel);
+
+    // 색상
+    grid.appendChild(propLabel('색상'));
+    const colorInp = el('input', 'prop-color');
+    colorInp.type = 'color';
+    colorInp.value = obj.color || '#888888';
+    colorInp.addEventListener('input', (e) => {
+      obj.color = e.target.value; this._refreshObjList(); this._refreshProps(); this._emit();
+    });
+    grid.appendChild(colorInp);
+
+    // X, Y
+    grid.appendChild(propLabel('X'));
+    grid.appendChild(propInput('number', obj.x, (v) => { obj.x = v; this._emit(); }, -240, 240));
+    grid.appendChild(propLabel('Y'));
+    grid.appendChild(propInput('number', obj.y, (v) => { obj.y = v; this._emit(); }, -180, 180));
+
+    // W, H
+    grid.appendChild(propLabel('너비'));
+    grid.appendChild(propInput('number', obj.w, (v) => { obj.w = Math.max(4, v); this._emit(); }, 4, 480));
+    grid.appendChild(propLabel('높이'));
+    grid.appendChild(propInput('number', obj.h, (v) => { obj.h = Math.max(4, v); this._emit(); }, 4, 360));
+
+    // Solid, HP
+    grid.appendChild(propLabel('충돌벽'));
+    const solidChk = el('input', 'prop-check');
+    solidChk.type = 'checkbox';
+    solidChk.checked = !!obj.solid;
+    solidChk.addEventListener('change', (e) => { obj.solid = e.target.checked; this._emit(); });
+    grid.appendChild(solidChk);
+
+    grid.appendChild(propLabel('HP'));
+    grid.appendChild(propInput('number', obj.hp ?? 3, (v) => { obj.hp = v; this._emit(); }, 1, 99));
+
+    wrap.appendChild(grid);
+
+    // 삭제 버튼 (playerId 오브젝트는 삭제 불가)
+    const isPlayer = obj.id === this._project.playerId;
+    const delBtn = el('button', 'btn-del-obj');
+    delBtn.textContent = isPlayer ? '× 삭제 불가 (플레이어)' : '× 오브젝트 삭제';
+    delBtn.disabled = isPlayer;
+    delBtn.addEventListener('click', () => {
+      if (!confirm(`"${obj.name || obj.id}" 오브젝트를 삭제할까요?`)) return;
+      const idx = this._project.objects.findIndex(o => o.id === obj.id);
+      if (idx !== -1) this._project.objects.splice(idx, 1);
+      this._selObjId   = this._project.objects[0]?.id ?? null;
+      this._selStackIdx = null;
+      this._render();
+      this._emit();
+    });
+    wrap.appendChild(delBtn);
+
+    return wrap;
+  }
+
+  _refreshObjList() {
+    const old  = this._container.querySelector('.obj-list');
+    if (old) this._container.replaceChild(this._buildObjList(), old);
+  }
+
+  _refreshProps() {
+    const old  = this._container.querySelector('.props-panel');
+    if (old) this._container.replaceChild(this._buildProps(), old);
   }
 
   // ── 스크립트 편집 영역 ────────────────────────────────────────────
@@ -399,6 +516,26 @@ function el(tag, cls) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   return e;
+}
+
+function propLabel(text) {
+  const lbl = el('label', 'prop-label');
+  lbl.textContent = text;
+  return lbl;
+}
+
+function propInput(type, value, onChange, min, max) {
+  const inp = el('input', 'prop-input');
+  inp.type  = type;
+  inp.value = value;
+  if (min !== undefined) inp.min = min;
+  if (max !== undefined) inp.max = max;
+  inp.addEventListener('change', (e) => {
+    const v = type === 'number' ? Number(e.target.value) : e.target.value;
+    if (type === 'number' && isNaN(v)) return;
+    onChange(v);
+  });
+  return inp;
 }
 
 function makeSelect(options, value, onChange) {

@@ -95,7 +95,7 @@
     /* ── 오른쪽: 에디터 ─────────────────────────────── */
     .editor-pane {
       display: grid;
-      grid-template-rows: auto 1fr auto;
+      grid-template-rows: auto auto 1fr auto;
       overflow: hidden;
       background: var(--bg);
     }
@@ -104,23 +104,65 @@
     .obj-list {
       border-bottom: 1px solid var(--border);
       background: var(--bg2);
-      padding: 8px 10px;
+      padding: 6px 10px;
+    }
+    .obj-list-header {
+      display: flex; align-items: center; margin-bottom: 5px;
     }
     .panel-title {
       font-size: 11px; font-weight: 700; color: var(--text2);
       text-transform: uppercase; letter-spacing: .06em;
-      margin-bottom: 6px;
     }
-    .obj-items { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn-add-obj {
+      margin-left: auto; padding: 2px 8px; border-radius: 6px;
+      background: rgba(76,151,255,.15); border: 1px solid var(--accent);
+      color: var(--accent); font-size: 14px; line-height: 1;
+    }
+    .obj-items { display: flex; flex-wrap: wrap; gap: 5px; }
     .obj-item {
-      display: flex; align-items: center; gap: 6px;
-      padding: 5px 10px; border-radius: 8px;
+      display: flex; align-items: center; gap: 5px;
+      padding: 4px 9px; border-radius: 7px;
       background: var(--bg3); border: 1px solid var(--border);
-      color: var(--text); font-size: 13px;
-      cursor: pointer;
+      color: var(--text); font-size: 12px; cursor: pointer;
     }
     .obj-item.selected { border-color: var(--accent); background: rgba(76,151,255,.15); }
-    .obj-preview { width: 16px; height: 16px; border-radius: 3px; flex-shrink: 0; }
+    .obj-preview { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+
+    /* 속성 패널 */
+    .props-panel {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg2); padding: 8px 12px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .props-empty { min-height: 0; padding: 0; }
+    .props-grid {
+      display: grid;
+      grid-template-columns: 36px 1fr 36px 1fr 36px 1fr 36px 1fr;
+      gap: 4px 6px; align-items: center;
+    }
+    .prop-label {
+      font-size: 11px; color: var(--text2); text-align: right;
+      white-space: nowrap;
+    }
+    .prop-input {
+      padding: 3px 6px; border-radius: 5px; font-size: 12px;
+      background: var(--bg3); border: 1px solid var(--border);
+      color: var(--text); outline: none; width: 100%;
+    }
+    .prop-input[type="number"] { width: 60px; }
+    .prop-name-input { grid-column: span 3; }
+    .prop-select { padding: 3px 4px; border-radius: 5px; font-size: 12px;
+      background: var(--bg3); border: 1px solid var(--border); color: var(--text); }
+    .prop-color { width: 32px; height: 24px; padding: 1px; border-radius: 5px;
+      border: 1px solid var(--border); background: var(--bg3); cursor: pointer; }
+    .prop-check { width: 16px; height: 16px; cursor: pointer; accent-color: var(--accent); }
+    .btn-del-obj {
+      align-self: flex-start; padding: 4px 10px; border-radius: 6px;
+      background: transparent; border: 1px solid var(--border);
+      color: var(--text2); font-size: 11px; cursor: pointer;
+    }
+    .btn-del-obj:not(:disabled):hover { border-color: var(--red); color: var(--red); }
+    .btn-del-obj:disabled { opacity: 0.4; cursor: not-allowed; }
 
     /* 스크립트 편집 */
     .script-area {
@@ -313,8 +355,12 @@
   const editorPane = document.getElementById('editor-pane');
   const editor     = new Editor(EXAMPLE_PROJECT, editorPane);
 
-  // 에디터가 변경되면 실행 중인 게임은 자동으로 현재 상태 유지
-  // (다음 "실행"에서 최신 프로젝트를 사용)
+  // 에디터 변경 시: 정지 상태면 캔버스 라이브 프리뷰 업데이트
+  editor.onChange(() => {
+    if (!stage.playing) {
+      stage.restart(editor.getProject());
+    }
+  });
 
   // ── 버튼 ──────────────────────────────────────────
   const btnPlay    = document.getElementById('btn-play');
