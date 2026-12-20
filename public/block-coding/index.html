@@ -24,12 +24,25 @@
 
     /* ── 상단 바 ──────────────────────────────────── */
     .top-bar {
-      height: 48px; display: flex; align-items: center; justify-content: space-between;
-      padding: 0 16px; background: var(--bg2); border-bottom: 1px solid var(--border);
+      height: 48px; display: flex; align-items: center; gap: 10px;
+      padding: 0 14px; background: var(--bg2); border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .top-bar h1 { font-size: 16px; font-weight: 700; color: var(--accent); display: flex; align-items: center; gap: 8px; }
-    .btn-row { display: flex; gap: 6px; }
+    .top-bar h1 { font-size: 15px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+    .top-sep { width: 1px; height: 24px; background: var(--border); flex-shrink: 0; }
+    #proj-name {
+      flex: 1; min-width: 80px; max-width: 180px;
+      padding: 4px 8px; border-radius: 6px; font-size: 13px;
+      background: var(--bg3); border: 1px solid var(--border); color: var(--text); outline: none;
+    }
+    #proj-name:focus { border-color: var(--accent); }
+    .save-row { display: flex; gap: 5px; align-items: center; }
+    #save-status {
+      font-size: 11px; color: var(--green); opacity: 0;
+      transition: opacity .4s; white-space: nowrap;
+    }
+    #save-status.visible { opacity: 1; }
+    .btn-row { display: flex; gap: 6px; margin-left: auto; }
 
     button {
       padding: 6px 14px; border: none; border-radius: 7px;
@@ -42,6 +55,9 @@
     #btn-play    { background: var(--accent); color: #fff; }
     #btn-stop    { background: var(--red);    color: #fff; }
     #btn-restart { background: var(--bg3);    color: var(--text2); border: 1px solid var(--border); }
+    #btn-save    { background: var(--bg3); color: var(--green); border: 1px solid var(--green); }
+    #btn-load    { background: var(--bg3); color: var(--text2); border: 1px solid var(--border); }
+    #btn-reset   { background: var(--bg3); color: var(--text2); border: 1px solid var(--border); font-size: 12px; }
 
     /* ── 메인 2단 레이아웃 ──────────────────────────── */
     .main {
@@ -304,12 +320,22 @@
 <!-- 상단 바 -->
 <div class="top-bar">
   <h1>🎮 블록 코딩</h1>
+  <div class="top-sep"></div>
+  <input id="proj-name" type="text" placeholder="프로젝트 이름" maxlength="40">
+  <div class="save-row">
+    <button id="btn-save">💾 저장</button>
+    <button id="btn-load">📂 불러오기</button>
+    <button id="btn-reset">↺ 초기화</button>
+    <span id="save-status">✓ 저장됨</span>
+  </div>
+  <div class="top-sep"></div>
   <div class="btn-row">
     <button id="btn-play">▶ 실행</button>
     <button id="btn-stop" disabled>■ 정지</button>
-    <button id="btn-restart">↺ 다시 시작</button>
+    <button id="btn-restart">↺</button>
   </div>
 </div>
+<input type="file" id="file-input" accept=".json" style="display:none">
 
 <!-- 2단 레이아웃 -->
 <div class="main">
@@ -347,22 +373,126 @@
 <script src="editor.js"></script>
 <script>
 (function () {
+  const LS_KEY = 'block-coding-project';
+
+  // ── 초기 프로젝트 결정 ────────────────────────────
+  function loadInitialProject() {
+    try {
+      const raw = localStorage.getItem(LS_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) {}
+    return null;
+  }
+  const saved = loadInitialProject();
+  const initProject = saved || EXAMPLE_PROJECT;
+
   // ── Stage 초기화 ──────────────────────────────────
   const canvas = document.getElementById('game-canvas');
-  const stage  = new Stage(canvas, EXAMPLE_PROJECT);
+  const stage  = new Stage(canvas, initProject);
 
   // ── Editor 초기화 ─────────────────────────────────
   const editorPane = document.getElementById('editor-pane');
-  const editor     = new Editor(EXAMPLE_PROJECT, editorPane);
+  const editor     = new Editor(initProject, editorPane);
 
-  // 에디터 변경 시: 정지 상태면 캔버스 라이브 프리뷰 업데이트
-  editor.onChange(() => {
-    if (!stage.playing) {
-      stage.restart(editor.getProject());
-    }
+  // 프로젝트 이름 필드
+  const projNameEl = document.getElementById('proj-name');
+  projNameEl.value = initProject.name || '';
+  projNameEl.addEventListener('input', () => {
+    editor._project.name = projNameEl.value;
+    scheduleAutoSave();
   });
 
-  // ── 버튼 ──────────────────────────────────────────
+  // ── 자동저장 ──────────────────────────────────────
+  const saveStatusEl = document.getElementById('save-status');
+  let saveTimer = null;
+
+  function scheduleAutoSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(doAutoSave, 600);
+  }
+
+  function doAutoSave() {
+    try {
+      const proj = editor.getProject();
+      proj.name  = projNameEl.value || proj.name;
+      localStorage.setItem(LS_KEY, JSON.stringify(proj));
+      showSaveStatus('✓ 자동 저장됨');
+    } catch (_) {
+      showSaveStatus('⚠ 저장 실패');
+    }
+  }
+
+  function showSaveStatus(msg) {
+    saveStatusEl.textContent = msg;
+    saveStatusEl.classList.add('visible');
+    clearTimeout(saveStatusEl._fadeTimer);
+    saveStatusEl._fadeTimer = setTimeout(() => saveStatusEl.classList.remove('visible'), 2500);
+  }
+
+  // 에디터 변경 → 라이브 프리뷰 + 자동저장
+  editor.onChange(() => {
+    if (!stage.playing) stage.restart(editor.getProject());
+    scheduleAutoSave();
+  });
+
+  // 복원 알림
+  if (saved) showSaveStatus('✓ 이전 작업 복원됨');
+
+  // ── 저장 버튼 (JSON 다운로드) ─────────────────────
+  document.getElementById('btn-save').addEventListener('click', () => {
+    const proj = editor.getProject();
+    proj.name  = projNameEl.value || proj.name || '블록 코딩 프로젝트';
+    const json = JSON.stringify(proj, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href     = url;
+    a.download = (proj.name || 'project').replace(/\s+/g, '_') + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showSaveStatus('✓ 파일로 저장됨');
+  });
+
+  // ── 불러오기 버튼 (JSON 업로드) ───────────────────
+  document.getElementById('btn-load').addEventListener('click', () => {
+    document.getElementById('file-input').click();
+  });
+
+  document.getElementById('file-input').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const proj = JSON.parse(ev.target.result);
+        if (!proj.objects || !Array.isArray(proj.objects))
+          throw new Error('올바른 블록 코딩 프로젝트 파일이 아닙니다.');
+        editor.setProject(proj);
+        projNameEl.value = proj.name || '';
+        stage.restart(proj);
+        localStorage.setItem(LS_KEY, JSON.stringify(proj));
+        showSaveStatus('✓ 불러오기 완료');
+      } catch (err) {
+        alert('파일을 읽을 수 없습니다:\n' + err.message);
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+
+  // ── 초기화 버튼 ───────────────────────────────────
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    if (!confirm('예제 프로젝트로 초기화합니다. 현재 작업이 사라집니다. 계속할까요?')) return;
+    editor.setProject(EXAMPLE_PROJECT);
+    projNameEl.value = EXAMPLE_PROJECT.name || '';
+    stage.restart(EXAMPLE_PROJECT);
+    localStorage.removeItem(LS_KEY);
+    showSaveStatus('↺ 초기화 완료');
+  });
+
+  // ── 게임 버튼 ─────────────────────────────────────
   const btnPlay    = document.getElementById('btn-play');
   const btnStop    = document.getElementById('btn-stop');
   const btnRestart = document.getElementById('btn-restart');
@@ -381,14 +511,15 @@
     if (status === 'gameover') ovrGO.classList.remove('hidden');
   });
 
-  btnPlay.addEventListener('click', () => {
+  function runGame() {
     hideOverlays();
-    // 에디터의 최신 프로젝트를 반영해서 시작
     stage.restart(editor.getProject());
     stage.play();
     btnPlay.disabled = true;
     btnStop.disabled = false;
-  });
+  }
+
+  btnPlay.addEventListener('click', runGame);
 
   btnStop.addEventListener('click', () => {
     stage.stop();
@@ -403,23 +534,9 @@
     btnStop.disabled = true;
   });
 
-  document.getElementById('clear-replay').addEventListener('click', () => {
-    hideOverlays();
-    stage.restart(editor.getProject());
-    stage.play();
-    btnPlay.disabled = true;
-    btnStop.disabled = false;
-  });
+  document.getElementById('clear-replay').addEventListener('click', runGame);
+  document.getElementById('gameover-replay').addEventListener('click', runGame);
 
-  document.getElementById('gameover-replay').addEventListener('click', () => {
-    hideOverlays();
-    stage.restart(editor.getProject());
-    stage.play();
-    btnPlay.disabled = true;
-    btnStop.disabled = false;
-  });
-
-  // 초기 렌더 (정지 상태에서 게임 화면 미리 그림)
   stage._render();
 })();
 </script>
