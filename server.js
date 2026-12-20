@@ -1091,29 +1091,34 @@ io.on('connection', (socket) => {
     io.emit('globalMessage', msg);
   });
 
-  // DM
+  // DM (userId 기반 — 상대가 오프라인이어도 저장·조회 가능)
   socket.on('directMessage', (data) => {
-    const { toSocketId, content, file } = data;
-    const user = onlineUsers[socket.id];
-    if (!user) return;
+    const { toUserId, content, file } = data;
+    const fromUser = onlineUsers[socket.id];
+    if (!fromUser) return;
+    const toEntry = Object.values(onlineUsers).find(u => u.userId === toUserId);
     const msg = {
-      id: uuidv4(), fromSocketId: socket.id, toSocketId,
-      fromNickname: user.nickname, fromColor: user.color,
-      fromAvatar: user.avatarUrl || null,
+      id: uuidv4(),
+      fromUserId: fromUser.userId, toUserId,
+      fromSocketId: socket.id, toSocketId: toEntry?.socketId || null,
+      fromNickname: fromUser.nickname, fromColor: fromUser.color,
+      fromAvatar: fromUser.avatarUrl || null,
       content: (content || '').slice(0, 1000), file: file || null,
       createdAt: new Date().toISOString()
     };
-    const key = [socket.id, toSocketId].sort().join('__');
+    const key = [fromUser.userId, toUserId].sort().join('__');
     if (!directMessages[key]) directMessages[key] = [];
     directMessages[key].push(msg);
     if (directMessages[key].length > 200) directMessages[key].shift();
     socket.emit('directMessage', msg);
-    if (io.sockets.sockets.get(toSocketId)) io.to(toSocketId).emit('directMessage', msg);
+    if (toEntry) io.to(toEntry.socketId).emit('directMessage', msg);
   });
 
-  socket.on('getDMHistory', ({ otherSocketId }) => {
-    const key = [socket.id, otherSocketId].sort().join('__');
-    socket.emit('dmHistory', { otherSocketId, messages: directMessages[key] || [] });
+  socket.on('getDMHistory', ({ otherUserId }) => {
+    const fromUser = onlineUsers[socket.id];
+    if (!fromUser) return;
+    const key = [fromUser.userId, otherUserId].sort().join('__');
+    socket.emit('dmHistory', { otherUserId, messages: directMessages[key] || [] });
   });
 
   // 그룹 채팅

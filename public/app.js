@@ -66,7 +66,7 @@ const LIKE_TYPES = ['👍', '😂', '🧠', '💀'];
 const state = {
   currentView:    'home',
   currentChannel: 'global',
-  activeDMSocket: null,
+  activeDMUserId: null,
   activeGroupId:  null,
   onlineUsers:    [],
   groupRooms:     [],
@@ -76,8 +76,9 @@ const state = {
   hasMorePosts:   true,
   isLoadingPosts: false,
   searchQuery:    '',
-  unreadDM:       {},
+  unreadDM:       {},     // keyed by userId
   unreadGroup:    {},
+  dmConversations: {},    // {userId: {userId, nickname, color, avatarUrl}} — 오프라인도 유지
   typingTimers:   {},
   likedTypes:     JSON.parse(localStorage.getItem('likedTypes') || '{}'), // { postId: 'type' | null }
   rankingsData:   { top10: [], hallOfFame: null, pinnedPostId: null, recommendedPostId: null, week: '' },
@@ -602,7 +603,7 @@ function connectSocket() {
   });
 
   socket.on('globalMessage', (msg) => {
-    const viewingGlobal = state.currentChannel === 'global' && !state.activeDMSocket && !state.activeGroupId;
+    const viewingGlobal = state.currentChannel === 'global' && !state.activeDMUserId && !state.activeGroupId;
     if (!viewingGlobal) {
       incrementChatBadge();
     }
@@ -616,13 +617,22 @@ function connectSocket() {
   });
 
   socket.on('directMessage', (msg) => {
-    const isActiveDM = state.activeDMSocket === msg.fromSocketId ||
-                       state.activeDMSocket === msg.toSocketId;
+    // 보낸 사람 정보를 dmConversations에 저장 (오프라인 후에도 DM 목록 유지)
+    const otherId = msg.fromUserId === USER.id ? msg.toUserId : msg.fromUserId;
+    if (otherId && otherId !== USER.id) {
+      state.dmConversations[otherId] = state.dmConversations[otherId] || {
+        userId: otherId,
+        nickname: msg.fromUserId === USER.id ? (state.dmConversations[otherId]?.nickname || '상대방') : msg.fromNickname,
+        color:    msg.fromUserId === USER.id ? (state.dmConversations[otherId]?.color || '#2563eb') : msg.fromColor,
+        avatarUrl: msg.fromUserId === USER.id ? (state.dmConversations[otherId]?.avatarUrl || null) : (msg.fromAvatar || null),
+      };
+    }
+    const isActiveDM = state.activeDMUserId === msg.fromUserId ||
+                       state.activeDMUserId === msg.toUserId;
     if (isActiveDM && state.currentView === 'chat') {
       appendMessage(msg, 'dm');
       scrollToBottom();
     } else {
-      const otherId = msg.fromSocketId === socket.id ? msg.toSocketId : msg.fromSocketId;
       state.unreadDM[otherId] = (state.unreadDM[otherId] || 0) + 1;
       updateDMList();
       incrementChatBadge();
@@ -630,8 +640,8 @@ function connectSocket() {
     }
   });
 
-  socket.on('dmHistory', ({ otherSocketId, messages }) => {
-    if (state.activeDMSocket !== otherSocketId) return;
+  socket.on('dmHistory', ({ otherUserId, messages }) => {
+    if (state.activeDMUserId !== otherUserId) return;
     dom.messageArea.innerHTML = '';
     messages.forEach(msg => appendMessage(msg, 'dm'));
     scrollToBottom();
@@ -670,8 +680,8 @@ function connectSocket() {
 
   socket.on('userTyping', ({ nickname, channel, socketId, roomId }) => {
     if (
-      (channel === 'global' && state.currentChannel === 'global' && !state.activeDMSocket && !state.activeGroupId) ||
-      (channel === 'dm' && state.activeDMSocket === socketId) ||
+      (channel === 'global' && state.currentChannel === 'global' && !state.activeDMUserId && !state.activeGroupId) ||
+      (channel === 'dm' && state.activeDMUserId && socketId && state.onlineUsers.some(u => u.userId === state.activeDMUserId && u.socketId === socketId)) ||
       (channel === 'group' && state.activeGroupId === roomId)
     ) {
       dom.typingIndicator.classList.remove('hidden');
@@ -1259,7 +1269,7 @@ function renderRankings(data) {
 // 채팅
 // =============================================
 function openGlobalChat() {
-  state.activeDMSocket = null;
+  state.activeDMUserId = null;
   state.activeGroupId  = null;
   updateChatHeader('전체 채팅', '모든 사용자와 대화', 'fa-earth-asia');
   setActiveChannelItem('chatList-global', 0);
@@ -1267,17 +1277,19 @@ function openGlobalChat() {
   dom.messageInput.focus();
 }
 
-function openDM(targetSocketId, targetNickname, targetColor) {
-  state.activeDMSocket = targetSocketId;
+function openDM(targetUserId, targetNickname, targetColor, targetAvatar) {
+  state.activeDMUserId = targetUserId;
   state.activeGroupId  = null;
-  delete state.unreadDM[targetSocketId];
+  // 대화 상대 정보 저장 (오프라인 후에도 DM 목록에 유지)
+  state.dmConversations[targetUserId] = { userId: targetUserId, nickname: targetNickname, color: targetColor || '#2563eb', avatarUrl: targetAvatar || null };
+  delete state.unreadDM[targetUserId];
   updateDMList();
   updateChatBadge();
   updateChatHeader(targetNickname, '1:1 다이렉트 메시지', 'fa-user',
     `background:${targetColor || '#2563eb'}`);
   dom.messageInput.placeholder = `${targetNickname}에게 메시지...`;
   dom.messageArea.innerHTML = '';
-  socket.emit('getDMHistory', { otherSocketId: targetSocketId });
+  socket.emit('getDMHistory', { otherUserId: targetUserId });
   if (state.currentView !== 'chat') switchView('chat');
   switchChatTab('dm');
   dom.messageInput.focus();
@@ -1285,7 +1297,7 @@ function openDM(targetSocketId, targetNickname, targetColor) {
 
 function openGroupChat(roomId, roomName) {
   state.activeGroupId  = roomId;
-  state.activeDMSocket = null;
+  state.activeDMUserId = null;
   delete state.unreadGroup[roomId];
   renderGroupRooms();
   updateChatBadge();
@@ -1302,8 +1314,8 @@ function sendMessage() {
   const payload = { content, file: state.chatFile };
   if (state.activeGroupId) {
     socket.emit('groupMessage', { roomId: state.activeGroupId, ...payload });
-  } else if (state.activeDMSocket) {
-    socket.emit('directMessage', { toSocketId: state.activeDMSocket, ...payload });
+  } else if (state.activeDMUserId) {
+    socket.emit('directMessage', { toUserId: state.activeDMUserId, ...payload });
   } else {
     socket.emit('globalMessage', payload);
   }
@@ -1429,7 +1441,7 @@ function switchChatTab(tab) {
     const el = $(`chatList-${ch}`);
     if (el) el.classList.toggle('hidden', ch !== tab);
   });
-  if (tab === 'global' && !state.activeDMSocket && !state.activeGroupId) {
+  if (tab === 'global' && !state.activeDMUserId && !state.activeGroupId) {
     openGlobalChat();
   }
 }
@@ -1485,7 +1497,7 @@ function renderOnlineUsers() {
   dom.onlineUsersList.innerHTML = others.length === 0
     ? '<div style="padding:6px 8px;font-size:0.75rem;color:var(--text-3)">혼자 접속 중...</div>'
     : others.map(u => `
-        <div class="online-user-item" onclick="openDM('${u.socketId}','${escHtml(u.nickname)}','${u.color}')">
+        <div class="online-user-item" onclick="openDM('${u.userId}','${escHtml(u.nickname)}','${u.color}','${u.avatarUrl || ''}')">
           ${avatarHtml(u.avatarUrl, u.color, u.nickname, 'sm')}
           <span class="online-user-name">${escHtml(u.nickname)}</span>
         </div>`).join('');
@@ -1494,7 +1506,7 @@ function renderOnlineUsers() {
   if (countEl) countEl.textContent = state.onlineUsers.length;
 
   dom.rightOnlineList.innerHTML = state.onlineUsers.map(u => `
-    <div class="right-online-item" onclick="openDM('${u.socketId}','${escHtml(u.nickname)}','${u.color}')">
+    <div class="right-online-item" onclick="openDM('${u.userId}','${escHtml(u.nickname)}','${u.color}','${u.avatarUrl || ''}')">
       ${avatarHtml(u.avatarUrl, u.color, u.nickname, 'sm')}
       <span class="right-online-item-name">${escHtml(u.nickname)}${u.socketId === socket.id ? ' (나)' : ''}</span>
     </div>`).join('');
@@ -1503,22 +1515,54 @@ function renderOnlineUsers() {
 }
 
 function updateDMList() {
-  const others = state.onlineUsers.filter(u => u.socketId !== socket.id);
-  if (others.length === 0) {
+  // 현재 온라인 유저 맵 (userId → entry)
+  const onlineMap = {};
+  for (const u of state.onlineUsers) {
+    if (u.userId && u.userId !== USER.id) onlineMap[u.userId] = u;
+  }
+
+  // 온라인 유저 → dmConversations에도 최신 정보 반영
+  for (const [uid, u] of Object.entries(onlineMap)) {
+    if (!state.dmConversations[uid]) continue;
+    state.dmConversations[uid].nickname  = u.nickname;
+    state.dmConversations[uid].color     = u.color;
+    state.dmConversations[uid].avatarUrl = u.avatarUrl || null;
+  }
+
+  // 온라인 유저 + 과거 대화 상대 합치기 (온라인 우선)
+  const merged = {};
+  for (const [uid, u] of Object.entries(onlineMap)) {
+    merged[uid] = { ...u, userId: uid, online: true };
+  }
+  for (const [uid, c] of Object.entries(state.dmConversations)) {
+    if (!merged[uid]) merged[uid] = { ...c, online: false };
+  }
+
+  const entries = Object.values(merged);
+  if (entries.length === 0) {
     dom.dmList.innerHTML = `<div class="empty-state-sm">
       <i class="fa-solid fa-message"></i>
       <p>온라인 사용자가 없습니다</p>
     </div>`;
     return;
   }
-  dom.dmList.innerHTML = others.map(u => {
-    const unread = state.unreadDM[u.socketId] || 0;
-    const isActive = state.activeDMSocket === u.socketId;
+
+  // 온라인 먼저, 그다음 오프라인
+  entries.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+
+  dom.dmList.innerHTML = entries.map(u => {
+    const unread   = state.unreadDM[u.userId] || 0;
+    const isActive = state.activeDMUserId === u.userId;
+    const dot      = u.online
+      ? '<span style="position:absolute;bottom:0;right:0;width:8px;height:8px;border-radius:50%;background:#22c55e;border:1px solid var(--bg-2)"></span>'
+      : '';
     return `
       <div class="dm-item ${isActive ? 'active' : ''}"
-           onclick="openDM('${u.socketId}','${escHtml(u.nickname)}','${u.color}')">
-        ${avatarHtml(u.avatarUrl, u.color, u.nickname, 'sm')}
-        <span class="dm-item-name">${escHtml(u.nickname)}</span>
+           onclick="openDM('${u.userId}','${escHtml(u.nickname)}','${u.color || '#2563eb'}','${u.avatarUrl || ''}')">
+        <div style="position:relative;flex-shrink:0">
+          ${avatarHtml(u.avatarUrl, u.color, u.nickname, 'sm')}${dot}
+        </div>
+        <span class="dm-item-name" style="${u.online ? '' : 'opacity:.6'}">${escHtml(u.nickname)}</span>
         ${unread > 0 ? `<span class="dm-unread">${unread}</span>` : ''}
       </div>`;
   }).join('');
@@ -1574,7 +1618,7 @@ function switchView(viewName) {
   if (viewName === 'chat') {
     dom.chatBadge.textContent = '0';
     dom.chatBadge.classList.add('hidden');
-    if (!state.activeDMSocket && !state.activeGroupId) openGlobalChat();
+    if (!state.activeDMUserId && !state.activeGroupId) openGlobalChat();
   }
   if (viewName === 'profile') loadProfileView();
   if (viewName === 'explore') loadExploreView();
