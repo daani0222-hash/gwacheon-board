@@ -62,10 +62,11 @@ class Stage {
     this.playing = false;
   }
 
-  restart() {
+  restart(newProject) {
     const wasPlaying = this.playing;
     this.stop();
     if (this._rafId) { cancelAnimationFrame(this._rafId); this._rafId = null; }
+    if (newProject) this.project = newProject;
     this._buildEngine();
     this._accumulator = 0;
     this._lastTime    = 0;
